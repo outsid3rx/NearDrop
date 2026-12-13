@@ -23,6 +23,10 @@
 		699DEBAE2AB0573200115D22 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 699DEBA12AB0573200115D22 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		69D2C32F29E7898C00EC7E30 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 69D2C32E29E7898C00EC7E30 /* MainMenu.xib */; };
 		69DA9A1229E0BF5100A442DA /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A1129E0BF5100A442DA /* AppDelegate.swift */; };
+		BBCE012229E0BF5100A442D3 /* BLEReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D3 /* BLEReceiver.swift */; };
+		BBCE012229E0BF5100A442D2 /* BLEPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D2 /* BLEPipe.swift */; };
+		BBCE012229E0BF5100A442D1 /* BLEWeave.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D1 /* BLEWeave.swift */; };
+		BBCE012229E0BF5100A442D0 /* BLEAdvertisement.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D0 /* BLEAdvertisement.swift */; };
 		69DA9A1429E0BF5200A442DA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 69DA9A1329E0BF5200A442DA /* Assets.xcassets */; };
 		69DCF48A2AB70E8C00CBE2CC /* wire_format.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A2929E18CB500A442DA /* wire_format.pb.swift */; };
 		69DCF48B2AB70E8C00CBE2CC /* ukey.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A2829E18CB500A442DA /* ukey.pb.swift */; };
@@ -138,6 +142,10 @@
 		69D2C32E29E7898C00EC7E30 /* MainMenu.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; path = MainMenu.xib; sourceTree = "<group>"; };
 		69DA9A0E29E0BF5100A442DA /* NearDrop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NearDrop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		69DA9A1129E0BF5100A442DA /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		BBCE011129E0BF5100A442D3 /* BLEReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEReceiver.swift; sourceTree = "<group>"; };
+		BBCE011129E0BF5100A442D2 /* BLEPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEPipe.swift; sourceTree = "<group>"; };
+		BBCE011129E0BF5100A442D1 /* BLEWeave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEWeave.swift; sourceTree = "<group>"; };
+		BBCE011129E0BF5100A442D0 /* BLEAdvertisement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEAdvertisement.swift; sourceTree = "<group>"; };
 		69DA9A1329E0BF5200A442DA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		69DA9A1829E0BF5200A442DA /* NearDrop.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NearDrop.entitlements; sourceTree = "<group>"; };
 		69DA9A1E29E0C0B300A442DA /* NearbyConnectionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyConnectionManager.swift; sourceTree = "<group>"; };
@@ -233,6 +241,10 @@
 			children = (
 				69B5994C30598C1300449F58 /* Info.plist */,
 				69DA9A1129E0BF5100A442DA /* AppDelegate.swift */,
+				BBCE011129E0BF5100A442D3 /* BLEReceiver.swift */,
+				BBCE011129E0BF5100A442D2 /* BLEPipe.swift */,
+				BBCE011129E0BF5100A442D1 /* BLEWeave.swift */,
+				BBCE011129E0BF5100A442D0 /* BLEAdvertisement.swift */,
 				69DA9A1329E0BF5200A442DA /* Assets.xcassets */,
 				697DDF122E44AAFB00B4749C /* Localizable.xcstrings */,
 				698DFB0129E362140064F247 /* NDNotificationCenterHackery.h */,
@@ -454,6 +466,10 @@
 			files = (
 				698DFB0329E362140064F247 /* NDNotificationCenterHackery.m in Sources */,
 				69DA9A1229E0BF5100A442DA /* AppDelegate.swift in Sources */,
+				BBCE012229E0BF5100A442D3 /* BLEReceiver.swift in Sources */,
+				BBCE012229E0BF5100A442D2 /* BLEPipe.swift in Sources */,
+				BBCE012229E0BF5100A442D1 /* BLEWeave.swift in Sources */,
+				BBCE012229E0BF5100A442D0 /* BLEAdvertisement.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

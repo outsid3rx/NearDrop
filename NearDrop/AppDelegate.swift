@@ -8,10 +8,14 @@
 import Cocoa
 import UserNotifications
 import NearbyShare
+import os.log
 
 @main
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, MainAppDelegate{
 	private var statusItem:NSStatusItem?
+	private var bleReceiver: BLEReceiver?
+	private let bleStatus = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+	private let bleStart = NSLocalizedString("BLEStart", value: "Receive via BLE for 2 minutes", comment: "")
 	private var activeIncomingTransfers:[String:TransferInfo]=[:]
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
@@ -34,6 +38,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 		menu.addItem(NSMenuItem.separator())
 		let refresh = menu.addItem(withTitle: NSLocalizedString("RefreshVisibility", value: "Refresh visibility", comment: ""), action: #selector(refreshVisibility), keyEquivalent: "")
 		refresh.target = self
+		let bleToggle = menu.addItem(withTitle: bleStart, action: #selector(toggleBLE(_:)), keyEquivalent: "")
+		bleToggle.target = self
+		bleStatus.isHidden = true
+		menu.addItem(bleStatus)
 		menu.addItem(NSMenuItem.separator())
 		menu.addItem(withTitle: NSLocalizedString("Quit", value: "Quit NearDrop", comment: ""), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
 		statusItem=NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -60,6 +68,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 		NearbyConnectionManager.shared.becomeVisible()
 	}
 	
+	@objc private func toggleBLE(_ sender: NSMenuItem) {
+		if let receiver = bleReceiver {
+			receiver.stop()
+			return
+		}
+		bleReceiver = BLEReceiver { [weak self, weak sender] status, running in
+			guard let self = self else { return }
+			// Status messages contain no peer identifiers, PINs or filenames.
+			os_log("NearDrop BLE %{public}@", type: .default, status)
+			self.bleStatus.title = status
+			self.bleStatus.isHidden = status.isEmpty
+			sender?.title = running ? NSLocalizedString("BLEStop", value: "Stop BLE reception", comment: "") : self.bleStart
+			if !running { self.bleReceiver = nil }
+		}
+		bleReceiver?.start()
+	}
+
 	@objc private func refreshVisibility() {
 		NearbyConnectionManager.shared.refreshVisibility()
 	}
@@ -70,6 +95,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 	}
 
     func applicationWillTerminate(_ aNotification: Notification) {
+		bleReceiver?.stop()
 		UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 

@@ -186,6 +186,10 @@ public protocol ShareExtensionDelegate:AnyObject{
 public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNearbyConnectionDelegate, OutboundNearbyConnectionDelegate{
 	
 	private var tcpListener:NWListener;
+	public var receiverPort: UInt16? {
+		guard case .ready = tcpListener.state else { return nil }
+		return tcpListener.port?.rawValue
+	}
 	public let endpointID:[UInt8]=generateEndpointID()
 	public enum VisibilityStatus { case publishing, published, unavailable, listenerFailed }
 	public var onVisibilityChange: ((VisibilityStatus) -> Void)?

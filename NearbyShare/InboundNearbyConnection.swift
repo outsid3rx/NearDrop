@@ -21,7 +21,7 @@ class InboundNearbyConnection: NearbyConnection{
 	public var delegate:InboundNearbyConnectionDelegate?
 	private var cipherCommitment:Data?
 	
-	private var textPayloadID:Int64=0
+	private var textPayloadID:Int64?
 	
 	enum State{
 		case initial, receivedConnectionRequest, sentUkeyServerInit, receivedUkeyClientFinish, sentConnectionResponse, sentPairedKeyResult, receivedPairedKeyResult, waitingForUserConsent, receivingFiles, disconnected
@@ -85,6 +85,8 @@ class InboundNearbyConnection: NearbyConnection{
 		case .sentPairedKeyResult:
 			try processPairedKeyResultFrame(frame)
 		case .receivedPairedKeyResult:
+			// Some versions send additional setup messages before the introduction.
+			guard frame.hasV1, frame.v1.hasIntroduction else { return }
 			try processIntroductionFrame(frame)
 		default:
 			print("Unexpected connection state in processTransferSetupFrame: \(currentState)")
@@ -97,6 +99,7 @@ class InboundNearbyConnection: NearbyConnection{
 	}
 	
 	override func processFileChunk(frame: Location_Nearby_Connections_PayloadTransferFrame) throws{
+		guard currentState == .receivingFiles else { throw NearbyError.protocolError("File before consent") }
 		let id=frame.payloadHeader.id
 		guard let fileInfo=transferredFiles[id] else { throw NearbyError.protocolError("File payload ID \(id) is not known") }
 		let currentOffset=fileInfo.bytesTransferred
@@ -118,6 +121,7 @@ class InboundNearbyConnection: NearbyConnection{
 	}
 	
 	override func processBytesPayload(payload: Data, id: Int64) throws -> Bool {
+		guard currentState == .receivingFiles else { return false }
 		if id==textPayloadID{
 			if let urlStr=String(data: payload, encoding: .utf8), let url=URL(string: urlStr){
 				NSWorkspace.shared.open(url)
@@ -280,6 +284,19 @@ class InboundNearbyConnection: NearbyConnection{
 		currentState = .receivedPairedKeyResult
 	}
 	
+	#if BLE_TRANSFER_TEST
+	var testDownloadDirectory: URL?
+	#endif
+
+	private func destinationDirectory() throws -> URL {
+		#if BLE_TRANSFER_TEST
+		guard let directory = testDownloadDirectory else { throw NearbyError.inputOutput }
+		return directory
+		#else
+		return (try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)).resolvingSymlinksInPath()
+		#endif
+	}
+
 	private func makeFileDestinationURL(_ initialDest:URL) -> URL{
 		var dest=initialDest
 		if FileManager.default.fileExists(atPath: dest.path){
@@ -303,7 +320,7 @@ class InboundNearbyConnection: NearbyConnection{
 		guard frame.hasV1, frame.v1.hasIntroduction else { throw NearbyError.requiredFieldMissing("shareNearbyFrame.v1.introduction") }
 		currentState = .waitingForUserConsent
 		if frame.v1.introduction.fileMetadata.count>0 && frame.v1.introduction.textMetadata.isEmpty{
-			let downloadsDirectory=(try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)).resolvingSymlinksInPath()
+			let downloadsDirectory=try destinationDirectory()
 			for file in frame.v1.introduction.fileMetadata{
 				let dest=makeFileDestinationURL(downloadsDirectory.appendingPathComponent(file.name))
 				let info=InternalFileInfo(meta: FileMetadata(name: file.name, size: file.size, mimeType: file.mimeType),
@@ -324,7 +341,7 @@ class InboundNearbyConnection: NearbyConnection{
 					self.delegate?.obtainUserConsent(for: metadata, from: self.remoteDeviceInfo!, connection: self)
 				}
 			}else if case .text=meta.type{
-				let downloadsDirectory=(try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)).resolvingSymlinksInPath()
+				let downloadsDirectory=try destinationDirectory()
 				let dateFormatter=DateFormatter()
 				dateFormatter.dateFormat="yyyy-MM-dd HH.mm.ss"
 				let dest=makeFileDestinationURL(downloadsDirectory.appendingPathComponent("\(dateFormatter.string(from: Date())).txt"))
