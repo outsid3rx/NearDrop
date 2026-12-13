@@ -18,6 +18,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 		let menu=NSMenu()
 		menu.addItem(withTitle: NSLocalizedString("VisibleToEveryone", value: "Visible to everyone", comment: ""), action: nil, keyEquivalent: "")
 		menu.addItem(withTitle: String(format: NSLocalizedString("DeviceName", value: "Device name: %@", comment: ""), arguments: [Host.current().localizedName!]), action: nil, keyEquivalent: "")
+		let status = menu.addItem(withTitle: NSLocalizedString("StartingReceiver", value: "Starting receiver…", comment: ""), action: nil, keyEquivalent: "")
+		NearbyConnectionManager.shared.onVisibilityChange = { [weak status] state in
+			switch state {
+			case .publishing:
+				status?.title = NSLocalizedString("Publishing", value: "Publishing via Bonjour…", comment: "")
+			case .published:
+				status?.title = NSLocalizedString("Published", value: "Published via Bonjour", comment: "")
+			case .unavailable:
+				status?.title = NSLocalizedString("NotPublished", value: "Bonjour service unavailable", comment: "")
+			case .listenerFailed:
+				status?.title = NSLocalizedString("ListenerFailed", value: "Receiver failed. Restart NearDrop.", comment: "")
+			}
+		}
+		menu.addItem(NSMenuItem.separator())
+		let refresh = menu.addItem(withTitle: NSLocalizedString("RefreshVisibility", value: "Refresh visibility", comment: ""), action: #selector(refreshVisibility), keyEquivalent: "")
+		refresh.target = self
 		menu.addItem(NSMenuItem.separator())
 		menu.addItem(withTitle: NSLocalizedString("Quit", value: "Quit NearDrop", comment: ""), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
 		statusItem=NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -44,6 +60,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 		NearbyConnectionManager.shared.becomeVisible()
 	}
 	
+	@objc private func refreshVisibility() {
+		NearbyConnectionManager.shared.refreshVisibility()
+	}
+
 	func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
 		statusItem?.isVisible=true
 		return true

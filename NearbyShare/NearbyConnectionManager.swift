@@ -187,7 +187,10 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 	
 	private var tcpListener:NWListener;
 	public let endpointID:[UInt8]=generateEndpointID()
+	public enum VisibilityStatus { case publishing, published, unavailable, listenerFailed }
+	public var onVisibilityChange: ((VisibilityStatus) -> Void)?
 	private var mdnsService:NetService?
+	private var lastRefresh: TimeInterval?
 	private var activeConnections:[String:InboundNearbyConnection]=[:]
 	private var foundServices:[String:FoundServiceInfo]=[:]
 	private var shareExtensionDelegates:[ShareExtensionDelegate]=[]
@@ -216,8 +219,20 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 	
 	private func startTCPListener(){
 		tcpListener.stateUpdateHandler={(state:NWListener.State) in
-			if case .ready = state {
-				self.initMDNS()
+			// NetService needs a running run loop. Serialize all publication changes here.
+			DispatchQueue.main.async {
+				switch state {
+				case .ready:
+					self.initMDNS()
+				case .failed, .cancelled:
+					self.stopPublication()
+					self.onVisibilityChange?(.listenerFailed)
+				case .waiting:
+					self.stopPublication()
+					self.onVisibilityChange?(.unavailable)
+				default:
+					break
+				}
 			}
 		}
 		tcpListener.newConnectionHandler={(connection:NWConnection) in
@@ -239,7 +254,23 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 		return id
 	}
 	
+	public func refreshVisibility() {
+		dispatchPrecondition(condition: .onQueue(.main))
+		guard case .ready = tcpListener.state else { return }
+		let now = ProcessInfo.processInfo.systemUptime
+		if let last = lastRefresh, now - last < 6 { return }
+		lastRefresh = now
+		initMDNS()
+	}
+
+	private func stopPublication() {
+		mdnsService?.delegate = nil
+		mdnsService?.stop()
+		mdnsService = nil
+	}
+
 	private func initMDNS(){
+		guard case .ready = tcpListener.state, let port = tcpListener.port else { return }
 		let nameBytes:[UInt8]=[
 			0x23, // PCP
 			endpointID[0], endpointID[1], endpointID[2], endpointID[3],
@@ -249,13 +280,38 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 		let name=Data(nameBytes).urlSafeBase64EncodedString()
 		let endpointInfo=EndpointInfo(name: Host.current().localizedName!, deviceType: .computer)
 		
-		let port:Int32=Int32(tcpListener.port!.rawValue)
-		mdnsService=NetService(domain: "", type: "_FC9F5ED42C8A._tcp.", name: name, port: port)
-		mdnsService?.delegate=self
-		mdnsService?.setTXTRecord(NetService.data(fromTXTRecord: [
+		let service = NetService(domain: "", type: "_FC9F5ED42C8A._tcp.", name: name, port: Int32(port.rawValue))
+		guard service.setTXTRecord(NetService.data(fromTXTRecord: [
 			"n": endpointInfo.serialize().urlSafeBase64EncodedString().data(using: .utf8)!
-		]))
-		mdnsService?.publish()
+		])) else {
+			NSLog("NearDrop could not prepare Bonjour TXT record")
+			if mdnsService == nil { onVisibilityChange?(.unavailable) }
+			return
+		}
+		// Keep the listener, endpoint ID and already accepted connections intact.
+		stopPublication()
+		mdnsService = service
+		service.delegate = self
+		onVisibilityChange?(.publishing)
+		service.publish(options: .noAutoRename)
+	}
+
+	public func netServiceDidPublish(_ sender: NetService) {
+		guard sender === mdnsService else { return }
+		onVisibilityChange?(.published)
+	}
+
+	public func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+		guard sender === mdnsService else { return }
+		NSLog("NearDrop Bonjour registration failed: %@", errorDict)
+		stopPublication()
+		onVisibilityChange?(.unavailable)
+	}
+
+	public func netServiceDidStop(_ sender: NetService) {
+		guard sender === mdnsService else { return }
+		mdnsService = nil
+		onVisibilityChange?(.unavailable)
 	}
 	
 	func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo, connection: InboundNearbyConnection) {
