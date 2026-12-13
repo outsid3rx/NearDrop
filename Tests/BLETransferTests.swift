@@ -4,6 +4,88 @@ import Network
 // A local integration test, with no CoreBluetooth or Bonjour registration.
 // Compile alongside NearbyShare sources using -D BLE_TRANSFER_TEST.
 #if BLE_TRANSFER_TEST
+/// Test-only sender. All upgrade callbacks share the receiver's serial queue.
+/// The real Wi-Fi link is represented by a second, direct loopback socket.
+final class AndroidTestSender: OutboundNearbyConnection {
+    typealias Upgrade = Location_Nearby_Connections_BandwidthUpgradeNegotiationFrame
+    typealias Frame = Location_Nearby_Connections_OfflineFrame
+    private var candidate: NWConnection?
+    private var acknowledged = false
+    private var receivedLast = false
+    private var sentSafe = false
+    private(set) var switched = false
+
+    private func frame(_ event: Upgrade.EventType) -> Frame {
+        var result = Frame()
+        result.version = .v1
+        result.v1.type = .bandwidthUpgradeNegotiation
+        result.v1.bandwidthUpgradeNegotiation.eventType = event
+        return result
+    }
+
+    override func processBandwidthUpgrade(_ event: Upgrade) throws {
+        precondition(encryptionDone && !switched)
+        switch event.eventType {
+        case .upgradePathAvailable:
+            let path = event.upgradePathInfo
+            let endpoint = path.wifiLanSocket
+            precondition(candidate == nil && path.medium == .wifiLan && path.supportsClientIntroductionAck)
+            precondition(!path.supportsDisablingEncryption && endpoint.ipAddress == Data([127, 0, 0, 1]))
+            precondition((1...65535).contains(endpoint.wifiPort))
+            let port = NWEndpoint.Port(rawValue: UInt16(endpoint.wifiPort))!
+            let direct = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+            candidate = direct
+            direct.start(queue: NearbyConnection.dispatchQueue)
+
+            // This exchange is plaintext on the candidate. It must not consume
+            // sequence numbers from the existing encrypted Nearby session.
+            var intro = frame(.clientIntroduction)
+            let id = String(decoding: NearbyConnectionManager.shared.endpointID, as: UTF8.self)
+            intro.v1.bandwidthUpgradeNegotiation.clientIntroduction.endpointID = id
+            let body = try intro.serializedData()
+            var length = UInt32(body.count).bigEndian
+            let packet = withUnsafeBytes(of: &length) { Data($0) } + body
+            direct.send(content: packet, completion: .contentProcessed { error in
+                precondition(error == nil)
+            })
+            direct.receive(minimumIncompleteLength: 4, maximumLength: 4) { prefix, _, _, error in
+                guard error == nil, let prefix = prefix, prefix.count == 4 else { fatalError("Missing ACK length") }
+                let size = prefix.reduce(0) { ($0 << 8) | Int($1) }
+                precondition((1...4096).contains(size))
+                direct.receive(minimumIncompleteLength: size, maximumLength: size) { data, _, _, error in
+                    guard error == nil, let data = data, data.count == size else { fatalError("Missing ACK") }
+                    let ack = try! Frame(serializedData: data)
+                    precondition(ack.version == .v1 && ack.v1.type == .bandwidthUpgradeNegotiation)
+                    precondition(ack.v1.bandwidthUpgradeNegotiation.eventType == .clientIntroductionAck)
+                    self.acknowledged = true
+                    try! self.drainIfReady()
+                }
+            }
+        case .lastWriteToPriorChannel:
+            precondition(candidate != nil && !receivedLast)
+            receivedLast = true
+            try drainIfReady()
+        case .safeToClosePriorChannel:
+            guard sentSafe, let direct = candidate else { fatalError("Premature SAFE") }
+            let previous = connection
+            switchChannel(to: direct)
+            precondition(connection === direct && connection !== previous)
+            switched = true
+        default:
+            fatalError("Unexpected upgrade event: \(event.eventType)")
+        }
+    }
+
+    private func drainIfReady() throws {
+        // ACK and LAST arrive on independent sockets, in either order.
+        guard acknowledged && receivedLast else { return }
+        precondition(!sentSafe && connection !== candidate)
+        try encryptAndSendOfflineFrame(frame(.lastWriteToPriorChannel))
+        try encryptAndSendOfflineFrame(frame(.safeToClosePriorChannel))
+        sentSafe = true
+    }
+}
+
 @main
 final class BLETransferTests: InboundNearbyConnectionDelegate {
     static let mtu = 185
@@ -11,13 +93,16 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let toSender = try! BLETransferTests.listener()
     let toReceiver = try! BLETransferTests.listener()
-    var outbound: OutboundNearbyConnection?
+    let upgrade = CommandLine.arguments.contains("--upgrade")
+    var outbound: AndroidTestSender?
+    var initialReceiver: NWConnection?
     var inbound: InboundNearbyConnection?
     var radio: NWConnection?
     var buffer = Data()
     var tx = 2
     var rx = 1
     var consent = false
+    var sawPlaintextDisconnect = false
     var paused = false
     var resumed = false
     lazy var bridge = BLEPipe(port: { self.toReceiver.port?.rawValue }, notify: notify, report: { phase in
@@ -44,6 +129,8 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
         toReceiver.newConnectionHandler = { conn in
             let client = InboundNearbyConnection(connection: conn, id: "in")
             self.inbound = client
+            self.initialReceiver = conn
+            client.testUpgrade = self.upgrade
             client.testDownloadDirectory = self.folder
             client.delegate = self
             client.start()
@@ -60,7 +147,7 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
                 if case .failed(let error) = state { print(error); exit(2) }
                 guard let port = self.toSender.port, self.toReceiver.port != nil, self.outbound == nil else { return }
                 let sender = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
-                self.outbound = OutboundNearbyConnection(connection: sender, id: "out", urlsToSend: [source])
+                self.outbound = AndroidTestSender(connection: sender, id: "out", urlsToSend: [source])
                 self.outbound?.start()
             }
             listener.start(queue: .main)
@@ -100,6 +187,13 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
         buffer.append(packet.dropFirst())
         if header & 4 != 0 {
             precondition(buffer.starts(with: [0xfc,0x9f,0x5e]))
+            // The final old-channel disconnection must bypass encryption.
+            if upgrade, buffer.count > 7,
+               let frame = try? AndroidTestSender.Frame(serializedData: Data(buffer.dropFirst(7))),
+               frame.version == .v1, frame.v1.type == .disconnection {
+                precondition(buffer[3..<7].reduce(0) { ($0 << 8) | Int($1) } == buffer.count - 7)
+                sawPlaintextDisconnect = true
+            }
             radio?.send(content: Data(buffer.dropFirst(3)), completion: .contentProcessed { _ in })
             buffer = Data()
         }
@@ -109,6 +203,26 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo, connection: InboundNearbyConnection) {
         precondition(transfer.pinCode?.count == 4 && transfer.pinCode == outbound?.pinCode)
         precondition(transfer.files.count == 1 && transfer.files[0].name == "sample.bin")
+        if upgrade {
+            // The introduction may arrive while the prior channel is draining.
+            // Postpone consent so all file bytes must travel on the new channel.
+            waitForDirectChannel(connection)
+        } else {
+            accept(connection)
+        }
+    }
+
+    func waitForDirectChannel(_ connection: InboundNearbyConnection) {
+        NearbyConnection.dispatchQueue.asyncAfter(deadline: .now() + .milliseconds(10)) {
+            let switched = self.outbound?.switched == true && connection.connection !== self.initialReceiver
+            DispatchQueue.main.async {
+                if switched && self.sawPlaintextDisconnect { self.accept(connection) }
+                else { self.waitForDirectChannel(connection) }
+            }
+        }
+    }
+
+    func accept(_ connection: InboundNearbyConnection) {
         precondition(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("sample (1).bin").path))
         consent = true
         connection.submitUserConsent(accepted: true)
@@ -117,6 +231,8 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     func connectionWasTerminated(connection: InboundNearbyConnection, error: Error?) {
         let received = try? Data(contentsOf: folder.appendingPathComponent("sample (1).bin"))
         precondition(consent && error == nil && received == Self.sample && resumed)
+        precondition(outbound?.switched == upgrade && (connection.connection !== initialReceiver) == upgrade)
+        if upgrade { print("PASS encrypted BLE to Wi-Fi LAN upgrade over loopback before consent") }
         print("PASS 65536 bytes, matching PIN, consent, notification backpressure, \(tx - 2) simulated writes")
         try? FileManager.default.removeItem(at: folder)
         exit(0)

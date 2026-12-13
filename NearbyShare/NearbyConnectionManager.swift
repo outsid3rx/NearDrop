@@ -186,6 +186,7 @@ public protocol ShareExtensionDelegate:AnyObject{
 public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNearbyConnectionDelegate, OutboundNearbyConnectionDelegate{
 	
 	private var tcpListener:NWListener;
+	public static let didUpgradeBLE = Notification.Name("NearDrop.didUpgradeBLE")
 	public var receiverPort: UInt16? {
 		guard case .ready = tcpListener.state else { return nil }
 		return tcpListener.port?.rawValue

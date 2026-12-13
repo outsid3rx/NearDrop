@@ -305,6 +305,22 @@
         }
       }
     },
+    "BLEUpgraded" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BLE session moved to Wi-Fi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Передача переключилась на Wi-Fi"
+          }
+        }
+      }
+    },
     "BLEWaiting" : {
       "localizations" : {
         "en" : {

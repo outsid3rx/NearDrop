@@ -34,6 +34,8 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
         report(NSLocalizedString("BLEStarting", value: "Starting Bluetooth…", comment: ""), true)
         manager = CBPeripheralManager(delegate: self, queue: .main,
                       options: [CBPeripheralManagerOptionShowPowerAlertKey: false])
+        NotificationCenter.default.addObserver(self, selector: #selector(upgraded),
+            name: NearbyConnectionManager.didUpgradeBLE, object: nil)
         renewTimeout()
         let clock = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             guard let self = self, ProcessInfo.processInfo.systemUptime >= self.deadline else { return }
@@ -49,10 +51,20 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
         RunLoop.main.add(clock, forMode: .common)
     }
 
+    @objc private func upgraded() {
+        // Allow the plaintext close to reach the central before removing the service.
+        let message = NSLocalizedString("BLEUpgraded", value: "BLE session moved to Wi-Fi", comment: "")
+        report(message, true)
+        upgradedStatus = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.stop(message) }
+    }
+    private var upgradedStatus: String?
+
     private func renewTimeout() { deadline = ProcessInfo.processInfo.systemUptime + 120 }
 
     func stop(_ message: String = "") {
         guard let peripheral = manager else { return }
+        NotificationCenter.default.removeObserver(self)
         manager = nil
         timer?.invalidate()
         timer = nil
@@ -65,7 +77,7 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
         pipe = nil
         peer = nil
         service = nil
-        report(message, false)
+        report(upgradedStatus ?? message, false)
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {

@@ -16,9 +16,31 @@ import BigInt
 
 class NearbyConnection{
 	internal static let SANE_FRAME_LENGTH=5*1024*1024
-	private static let dispatchQueue=DispatchQueue(label: "me.grishka.NearDrop.queue", qos: .utility) // FIFO (non-concurrent) queue to avoid those exciting concurrency bugs
+	internal static let dispatchQueue=DispatchQueue(label: "me.grishka.NearDrop.queue", qos: .utility) // FIFO (non-concurrent) queue to avoid those exciting concurrency bugs
 	
-	internal let connection:NWConnection
+	internal private(set) var connection:NWConnection
+	internal var holdForUpgrade = false
+	private var deferredFrames: [(Location_Nearby_Connections_OfflineFrame, (() -> Void)?)] = []
+
+	func processBandwidthUpgrade(_ event: Location_Nearby_Connections_BandwidthUpgradeNegotiationFrame) throws {}
+
+	// Called from processReceivedFrame on the serial queue, before receiveFrameAsync
+	// schedules the next read. The new connection has already consumed its introduction.
+	func switchChannel(to newSocket: NWConnection) {
+		let old = connection
+		old.stateUpdateHandler = nil
+		connection = newSocket
+		NearbyConnection.dispatchQueue.asyncAfter(deadline: .now() + 0.3) { old.cancel() }
+	}
+
+	func resumeWrites() throws {
+		holdForUpgrade = false
+		let frames = deferredFrames
+		deferredFrames.removeAll()
+		for (frame, completion) in frames {
+			try encryptAndSendOfflineFrame(frame, completion: completion)
+		}
+	}
 	internal var remoteDeviceInfo:RemoteDeviceInfo?
 	private var payloadBuffers:[Int64:NSMutableData]=[:]
 	internal var encryptionDone:Bool=false
@@ -163,6 +185,12 @@ class NearbyConnection{
 	}
 	
 	internal func encryptAndSendOfflineFrame(_ frame:Location_Nearby_Connections_OfflineFrame, completion:(()->Void)?=nil) throws{
+		// Defer encryption as well as sending to preserve the running sequence number.
+		if holdForUpgrade, frame.v1.type != .bandwidthUpgradeNegotiation {
+			guard deferredFrames.count < 64 else { throw NearbyError.protocolError("Wi-Fi negotiation queue full") }
+			deferredFrames.append((frame, completion))
+			return
+		}
 		var d2dMsg=Securegcm_DeviceToDeviceMessage()
 		serverSeq+=1
 		d2dMsg.sequenceNumber=serverSeq
@@ -260,7 +288,9 @@ class NearbyConnection{
 		guard d2dMsg.sequenceNumber==clientSeq else { throw NearbyError.protocolError("Wrong sequence number. Expected \(clientSeq), got \(d2dMsg.sequenceNumber)") }
 		let offlineFrame=try Location_Nearby_Connections_OfflineFrame(serializedData: d2dMsg.message)
 		
-		if offlineFrame.hasV1 && offlineFrame.v1.hasType, case .payloadTransfer = offlineFrame.v1.type {
+		if offlineFrame.v1.type == .bandwidthUpgradeNegotiation, offlineFrame.v1.hasBandwidthUpgradeNegotiation {
+			try processBandwidthUpgrade(offlineFrame.v1.bandwidthUpgradeNegotiation)
+		} else if offlineFrame.hasV1 && offlineFrame.v1.hasType, case .payloadTransfer = offlineFrame.v1.type {
 			guard offlineFrame.v1.hasPayloadTransfer else { throw NearbyError.requiredFieldMissing("offlineFrame.v1.payloadTransfer") }
 			let payloadTransfer=offlineFrame.v1.payloadTransfer
 			let header=payloadTransfer.payloadHeader;

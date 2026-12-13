@@ -22,6 +22,28 @@ class InboundNearbyConnection: NearbyConnection{
 	private var cipherCommitment:Data?
 	
 	private var textPayloadID:Int64?
+	private var peerEndpointID = ""
+	private var upgrade: WiFiUpgrade?
+	#if BLE_TRANSFER_TEST
+	var testUpgrade = false
+	#endif
+
+	override func processBandwidthUpgrade(_ event: UpgradeEvent) throws {
+		try upgrade?.receive(event)
+	}
+
+	private func offerWiFiForBLE() {
+		guard !peerEndpointID.isEmpty else { return }
+		#if BLE_TRANSFER_TEST
+		guard testUpgrade else { return }
+		let address = IPv4Address.loopback
+		#else
+		guard connection.currentPath?.usesInterfaceType(.loopback) == true,
+		      let address = WiFiUpgrade.localAddress() else { return }
+		#endif
+		upgrade = WiFiUpgrade(owner: self, expectedID: peerEndpointID, address: address)
+		upgrade?.begin()
+	}
 	
 	enum State{
 		case initial, receivedConnectionRequest, sentUkeyServerInit, receivedUkeyClientFinish, sentConnectionResponse, sentPairedKeyResult, receivedPairedKeyResult, waitingForUserConsent, receivingFiles, disconnected
@@ -32,6 +54,7 @@ class InboundNearbyConnection: NearbyConnection{
 	}
 	
 	override func handleConnectionClosure() {
+		upgrade?.cancel()
 		super.handleConnectionClosure()
 		currentState = .disconnected
 		do{
@@ -145,6 +168,7 @@ class InboundNearbyConnection: NearbyConnection{
 	private func processConnectionRequestFrame(_ frame:Location_Nearby_Connections_OfflineFrame) throws{
 		guard frame.hasV1 && frame.v1.hasConnectionRequest && frame.v1.connectionRequest.hasEndpointInfo else { throw NearbyError.requiredFieldMissing("connectionRequest.endpointInfo") }
 		guard case .connectionRequest = frame.v1.type else { throw NearbyError.protocolError("Unexpected frame type \(frame.v1.type)") }
+		peerEndpointID = frame.v1.connectionRequest.endpointID
 		let endpointInfo=frame.v1.connectionRequest.endpointInfo
 		guard endpointInfo.count>17 else { throw NearbyError.protocolError("Endpoint info too short") }
 		let deviceNameLength=Int(endpointInfo[17])
@@ -262,6 +286,7 @@ class InboundNearbyConnection: NearbyConnection{
 			pairedEncryption.v1.pairedKeyEncryption.signedData=Data.randomData(length: 72)
 			try sendTransferSetupFrame(pairedEncryption)
 			currentState = .sentConnectionResponse
+			offerWiFiForBLE()
 		} else {
 			print("Unhandled offline frame plaintext: \(frame)")
 		}
@@ -361,7 +386,8 @@ class InboundNearbyConnection: NearbyConnection{
 	}
 	
 	func submitUserConsent(accepted:Bool){
-		DispatchQueue.global(qos: .utility).async {
+		NearbyConnection.dispatchQueue.async {
+			guard self.currentState == .waitingForUserConsent else { return }
 			if accepted{
 				self.acceptTransfer()
 			}else{
