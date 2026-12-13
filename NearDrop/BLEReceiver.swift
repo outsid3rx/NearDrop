@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 import CoreBluetooth
 import NearbyShare
 
@@ -9,8 +10,9 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
                                               properties: .read, value: nil, permissions: .readable)
     private let input = CBMutableCharacteristic(type: CBUUID(string: "00000100-0004-1000-8000-001A11000101"),
                                                properties: .write, value: nil, permissions: .writeable)
+    // Android requests the CCCD indication bit for the Apple Weave transport.
     private let output = CBMutableCharacteristic(type: CBUUID(string: "00000100-0004-1000-8000-001A11000102"),
-                                                properties: .notify, value: nil, permissions: [])
+                                                properties: .indicate, value: nil, permissions: [])
     private let advertisement: BLEAdvertisement
     private var manager: CBPeripheralManager?
     private var service: CBMutableService?
@@ -164,6 +166,7 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
         guard let request = requests.first else { return }
         guard peripheral === manager, let peer = peer, let pipe = pipe,
               request.central.identifier == peer.identifier, request.characteristic.uuid == input.uuid else {
+            os_log("NearDrop BLE Write before valid subscription", type: .default)
             peripheral.respond(to: request, withResult: .writeNotPermitted)
             return
         }
@@ -177,6 +180,7 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
             renewTimeout()
             peripheral.respond(to: request, withResult: .success)
         } catch {
+            os_log("NearDrop BLE Rejected write %{public}@, size %d, header %d", type: .default, String(describing: error), packet.count, Int(packet.first ?? 0))
             peripheral.respond(to: request, withResult: .unlikelyError)
             stop(NSLocalizedString("BLEInvalid", value: "Unsupported BLE packet", comment: ""))
         }
