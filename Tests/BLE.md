@@ -23,5 +23,5 @@ For the integration test set BUILD to a directory with Swift modules and static 
 swiftc -swift-version 5 -parse-as-library -I "$BUILD" -L "$BUILD" -D BLE_TRANSFER_TEST \
   -module-name NearbyShare NearbyShare/*.swift NearbyShare/Protobuf/*.swift \
   NearDrop/BLEWeave.swift NearDrop/BLEPipe.swift Tests/BLETransferTests.swift \
-  -lSwiftECC -lASN1 -lBigInt -lSwiftProtobuf -o /tmp/near-transfer && /tmp/near-transfer && /tmp/near-transfer --upgrade
+  -lSwiftECC -lASN1 -lBigInt -lSwiftProtobuf -o /tmp/near-transfer && /tmp/near-transfer && /tmp/near-transfer --upgrade && /tmp/near-transfer --decline
 ```

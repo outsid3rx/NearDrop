@@ -14,6 +14,7 @@ final class AndroidTestSender: OutboundNearbyConnection {
     private var receivedLast = false
     private var sentSafe = false
     private(set) var switched = false
+    private(set) var declined = false
 
     private func frame(_ event: Upgrade.EventType) -> Frame {
         var result = Frame()
@@ -32,6 +33,13 @@ final class AndroidTestSender: OutboundNearbyConnection {
             precondition(candidate == nil && path.medium == .wifiLan && path.supportsClientIntroductionAck)
             precondition(!path.supportsDisablingEncryption && endpoint.ipAddress == Data([127, 0, 0, 1]))
             precondition((1...65535).contains(endpoint.wifiPort))
+            if CommandLine.arguments.contains("--decline") {
+                var response = frame(.upgradeFailure)
+                response.v1.bandwidthUpgradeNegotiation.upgradePathInfo = path
+                try encryptAndSendOfflineFrame(response)
+                declined = true
+                return
+            }
             let port = NWEndpoint.Port(rawValue: UInt16(endpoint.wifiPort))!
             let direct = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
             candidate = direct
@@ -94,6 +102,7 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     let toSender = try! BLETransferTests.listener()
     let toReceiver = try! BLETransferTests.listener()
     let upgrade = CommandLine.arguments.contains("--upgrade")
+    let decline = CommandLine.arguments.contains("--decline")
     var outbound: AndroidTestSender?
     var initialReceiver: NWConnection?
     var inbound: InboundNearbyConnection?
@@ -130,7 +139,7 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
             let client = InboundNearbyConnection(connection: conn, id: "in")
             self.inbound = client
             self.initialReceiver = conn
-            client.testUpgrade = self.upgrade
+            client.testUpgrade = self.upgrade || self.decline
             client.testDownloadDirectory = self.folder
             client.delegate = self
             client.start()
@@ -232,6 +241,8 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
         let received = try? Data(contentsOf: folder.appendingPathComponent("sample (1).bin"))
         precondition(consent && error == nil && received == Self.sample && resumed)
         precondition(outbound?.switched == upgrade && (connection.connection !== initialReceiver) == upgrade)
+        precondition(outbound?.declined == decline)
+        if decline { print("PASS sender declined Wi-Fi, file retained on BLE") }
         if upgrade { print("PASS encrypted BLE to Wi-Fi LAN upgrade over loopback before consent") }
         print("PASS 65536 bytes, matching PIN, consent, notification backpressure, \(tx - 2) simulated writes")
         try? FileManager.default.removeItem(at: folder)
