@@ -21,9 +21,12 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
     private var timer: Timer?
     private var deadline: TimeInterval = 0
     private var readObserved = false
+    private let windowEnd: TimeInterval
+    private(set) var canRearm = false
     private let report: (String, Bool) -> Void
 
-    init(report: @escaping (String, Bool) -> Void) {
+    init(windowEnd: TimeInterval, report: @escaping (String, Bool) -> Void) {
+        self.windowEnd = windowEnd
         self.report = report
         advertisement = BLEAdvertisement(endpointID: NearbyConnectionManager.shared.endpointID,
                                          name: Host.current().localizedName ?? "Mac")
@@ -36,6 +39,10 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
                       options: [CBPeripheralManagerOptionShowPowerAlertKey: false])
         NotificationCenter.default.addObserver(self, selector: #selector(upgraded),
             name: NearbyConnectionManager.didUpgradeBLE, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retrying),
+            name: Notification.Name("NearDrop.wifiRetry"), object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(fallback),
+            name: Notification.Name("NearDrop.wifiFallback"), object: nil)
         renewTimeout()
         let clock = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             guard let self = self, ProcessInfo.processInfo.systemUptime >= self.deadline else { return }
@@ -51,16 +58,31 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
         RunLoop.main.add(clock, forMode: .common)
     }
 
+    @objc private func retrying() {
+        report(NSLocalizedString("BLEWiFiRetry", value: "BLE • Retrying Wi-Fi in 5 seconds", comment: ""), true)
+    }
+
+    @objc private func fallback() {
+        report(NSLocalizedString("BLEWiFiFallback", value: "Receiving via BLE • Wi-Fi unavailable", comment: ""), true)
+    }
+
     @objc private func upgraded() {
         // Allow the plaintext close to reach the central before removing the service.
         let message = NSLocalizedString("BLEUpgraded", value: "BLE session moved to Wi-Fi", comment: "")
         report(message, true)
         upgradedStatus = message
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.stop(message) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.finish(message) }
     }
     private var upgradedStatus: String?
 
-    private func renewTimeout() { deadline = ProcessInfo.processInfo.systemUptime + 120 }
+    private func renewTimeout() {
+        deadline = peer == nil ? windowEnd : ProcessInfo.processInfo.systemUptime + 120
+    }
+
+    private func finish(_ message: String) {
+        canRearm = true
+        stop(message)
+    }
 
     func stop(_ message: String = "") {
         guard let peripheral = manager else { return }
@@ -141,6 +163,7 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral,
                            didSubscribeTo characteristic: CBCharacteristic) {
         guard peripheral === manager, characteristic.uuid == output.uuid, peer == nil else { return }
+        guard ProcessInfo.processInfo.systemUptime < windowEnd else { stop(); return }
         peer = central
         peripheral.stopAdvertising()
         renewTimeout()
@@ -161,7 +184,7 @@ final class BLEReceiver: NSObject, CBPeripheralManagerDelegate {
         case .exchanging:
             report(NSLocalizedString("BLEConnected", value: "BLE connected to NearDrop", comment: ""), true)
         case .closed:
-            stop(NSLocalizedString("BLEEnded", value: "BLE session ended", comment: ""))
+            finish(NSLocalizedString("BLEEnded", value: "BLE session ended", comment: ""))
         case .failed:
             stop(NSLocalizedString("BLEFailed", value: "BLE transport error", comment: ""))
         }

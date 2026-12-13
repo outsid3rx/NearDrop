@@ -72,8 +72,10 @@ public struct TransferMetadata{
 	public let id:String
 	public let pinCode:String?
 	public let textDescription:String?
+	public let senderProof: SenderProof?
 	
-	init(files: [FileMetadata], id: String, pinCode: String?, textDescription: String?=nil){
+	init(files: [FileMetadata], id: String, pinCode: String?, textDescription: String?=nil, senderProof: SenderProof? = nil){
+		self.senderProof = senderProof
 		self.files = files
 		self.id = id
 		self.pinCode = pinCode
@@ -247,7 +249,7 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 			conn.delegate=self
 			conn.start()
 		}
-		tcpListener.start(queue: .global(qos: .utility))
+		tcpListener.start(queue: .main)
 	}
 	
 	private static func generateEndpointID()->[UInt8]{

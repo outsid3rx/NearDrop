@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import CryptoKit
 
 // A local integration test, with no CoreBluetooth or Bonjour registration.
 // Compile alongside NearbyShare sources using -D BLE_TRANSFER_TEST.
@@ -9,12 +10,25 @@ import Network
 final class AndroidTestSender: OutboundNearbyConnection {
     typealias Upgrade = Location_Nearby_Connections_BandwidthUpgradeNegotiationFrame
     typealias Frame = Location_Nearby_Connections_OfflineFrame
+    let testKey = P256.Signing.PrivateKey()
+
+    override func sendTransferSetupFrame(_ frame: Sharing_Nearby_Frame) throws {
+        var outgoing = frame
+        if frame.v1.type == .pairedKeyEncryption && CommandLine.arguments.contains("--signed") {
+            let token = Data([1]) + authKey!.data()
+            outgoing.v1.pairedKeyEncryption.signedData = try testKey.signature(for: token).derRepresentation
+        }
+        try super.sendTransferSetupFrame(outgoing)
+    }
+
     private var candidate: NWConnection?
     private var acknowledged = false
     private var receivedLast = false
     private var sentSafe = false
     private(set) var switched = false
     private(set) var declined = false
+    private(set) var offers = 0
+    private var firstDecline: DispatchTime?
 
     private func frame(_ event: Upgrade.EventType) -> Frame {
         var result = Frame()
@@ -33,10 +47,25 @@ final class AndroidTestSender: OutboundNearbyConnection {
             precondition(candidate == nil && path.medium == .wifiLan && path.supportsClientIntroductionAck)
             precondition(!path.supportsDisablingEncryption && endpoint.ipAddress == Data([127, 0, 0, 1]))
             precondition((1...65535).contains(endpoint.wifiPort))
-            if CommandLine.arguments.contains("--decline") {
+            offers += 1
+            precondition(offers <= 2)
+            let retry = CommandLine.arguments.contains("--retry")
+            if offers == 2 {
+                guard retry, let start = firstDecline else { fatalError("Unexpected second offer") }
+                precondition(DispatchTime.now() >= start + 5)
+                // A late failure for a different socket cannot cancel this offer.
+                var stale = frame(.upgradeFailure)
+                stale.v1.bandwidthUpgradeNegotiation.upgradePathInfo = path
+                stale.v1.bandwidthUpgradeNegotiation.upgradePathInfo.wifiLanSocket.wifiPort =
+                    endpoint.wifiPort == 65535 ? 65534 : endpoint.wifiPort + 1
+                try encryptAndSendOfflineFrame(stale)
+            }
+            if CommandLine.arguments.contains("--decline") || (retry && offers == 1) {
                 var response = frame(.upgradeFailure)
                 response.v1.bandwidthUpgradeNegotiation.upgradePathInfo = path
+                if offers == 1 { firstDecline = .now() }
                 try encryptAndSendOfflineFrame(response)
+                if retry { try encryptAndSendOfflineFrame(response) } // duplicate decline
                 declined = true
                 return
             }
@@ -101,8 +130,11 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let toSender = try! BLETransferTests.listener()
     let toReceiver = try! BLETransferTests.listener()
-    let upgrade = CommandLine.arguments.contains("--upgrade")
+    let retry = CommandLine.arguments.contains("--retry")
     let decline = CommandLine.arguments.contains("--decline")
+    var upgrade: Bool { !decline && (retry || CommandLine.arguments.contains("--upgrade")) }
+    var retryCount = 0
+    var fallbackCount = 0
     var outbound: AndroidTestSender?
     var initialReceiver: NWConnection?
     var inbound: InboundNearbyConnection?
@@ -132,6 +164,16 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     }
 
     func run() throws {
+        _ = NotificationCenter.default.addObserver(forName: Notification.Name("NearDrop.wifiRetry"),
+                                                    object: nil, queue: nil) { _ in
+            precondition(Thread.isMainThread)
+            self.retryCount += 1
+        }
+        _ = NotificationCenter.default.addObserver(forName: Notification.Name("NearDrop.wifiFallback"),
+                                                    object: nil, queue: nil) { _ in
+            precondition(Thread.isMainThread)
+            self.fallbackCount += 1
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let source = folder.appendingPathComponent("sample.bin")
         try Self.sample.write(to: source)
@@ -212,7 +254,13 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
     func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo, connection: InboundNearbyConnection) {
         precondition(transfer.pinCode?.count == 4 && transfer.pinCode == outbound?.pinCode)
         precondition(transfer.files.count == 1 && transfer.files[0].name == "sample.bin")
-        if upgrade {
+        if CommandLine.arguments.contains("--signed") {
+            precondition(transfer.senderProof?.verifies(outbound!.testKey.publicKey.x963Representation) == true)
+            print("PASS signed file introduction bound to current UKEY2 session")
+        } else {
+            precondition(transfer.senderProof == nil)
+        }
+        if upgrade || (retry && decline) {
             // The introduction may arrive while the prior channel is draining.
             // Postpone consent so all file bytes must travel on the new channel.
             waitForDirectChannel(connection)
@@ -225,7 +273,7 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
         NearbyConnection.dispatchQueue.asyncAfter(deadline: .now() + .milliseconds(10)) {
             let switched = self.outbound?.switched == true && connection.connection !== self.initialReceiver
             DispatchQueue.main.async {
-                if switched && self.sawPlaintextDisconnect { self.accept(connection) }
+                if (switched && self.sawPlaintextDisconnect) || (self.decline && self.fallbackCount == 1) { self.accept(connection) }
                 else { self.waitForDirectChannel(connection) }
             }
         }
@@ -241,7 +289,12 @@ final class BLETransferTests: InboundNearbyConnectionDelegate {
         let received = try? Data(contentsOf: folder.appendingPathComponent("sample (1).bin"))
         precondition(consent && error == nil && received == Self.sample && resumed)
         precondition(outbound?.switched == upgrade && (connection.connection !== initialReceiver) == upgrade)
-        precondition(outbound?.declined == decline)
+        precondition(outbound?.declined == (decline || retry))
+        if retry {
+            precondition(outbound?.offers == 2 && retryCount == 1)
+            precondition(fallbackCount == (decline ? 1 : 0))
+            print("PASS one Wi-Fi retry after 5 seconds, duplicate and stale failures ignored")
+        }
         if decline { print("PASS sender declined Wi-Fi, file retained on BLE") }
         if upgrade { print("PASS encrypted BLE to Wi-Fi LAN upgrade over loopback before consent") }
         print("PASS 65536 bytes, matching PIN, consent, notification backpressure, \(tx - 2) simulated writes")

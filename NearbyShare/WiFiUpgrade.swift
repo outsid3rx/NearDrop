@@ -13,6 +13,8 @@ final class WiFiUpgrade {
     private let address: IPv4Address
     private var listener: NWListener?
     private var candidate: NWConnection?
+    private var offeredPort: Int32?
+    private var retryUsed = false
     private var sentLast = false
     private var peerLast = false
     private var sentSafe = false
@@ -55,15 +57,17 @@ final class WiFiUpgrade {
     }
 
     func begin() {
+        guard !ended, listener == nil, !sentLast, !peerLast, let owner = owner,
+              case .ready = owner.connection.state else { cancel(); return }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(address), port: .any)
-        guard let listener = try? NWListener(using: parameters) else { cancel(); return }
+        guard let listener = try? NWListener(using: parameters) else { fallback(); return }
         self.listener = listener
-        listener.stateUpdateHandler = { [weak self] state in
-            guard let self = self, !self.ended else { return }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self = self, !self.ended, let listener = listener, self.listener === listener else { return }
             switch state {
             case .ready:
-                guard let port = self.listener?.port else { return }
+                guard self.offeredPort == nil, let port = listener.port, let owner = self.owner else { return }
                 var offer = Self.frame(.upgradePathAvailable)
                 var path = UpgradeEvent.UpgradePathInfo()
                 path.medium = .wifiLan
@@ -73,24 +77,26 @@ final class WiFiUpgrade {
                 path.supportsDisablingEncryption = false
                 offer.v1.bandwidthUpgradeNegotiation.upgradePathInfo = path
                 do {
-                    try self.owner?.encryptAndSendOfflineFrame(offer)
+                    try owner.encryptAndSendOfflineFrame(offer)
+                    self.offeredPort = path.wifiLanSocket.wifiPort
                     os_log("NearDrop BLE Wi-Fi path offered", type: .default)
-                } catch { self.cancel() }
-            case .failed, .waiting: self.cancel()
+                } catch { self.fallback() }
+            case .failed, .waiting: self.fallback()
             default: break
             }
         }
-        listener.newConnectionHandler = { [weak self] conn in
-            guard let self = self, !self.ended, self.candidate == nil else { conn.cancel(); return }
+        listener.newConnectionHandler = { [weak self, weak listener] conn in
+            guard let self = self, !self.ended, let listener = listener, self.listener === listener,
+                  self.offeredPort != nil, self.candidate == nil else { conn.cancel(); return }
             self.candidate = conn
             conn.start(queue: NearbyConnection.dispatchQueue)
             self.readIntro(conn)
         }
         listener.start(queue: NearbyConnection.dispatchQueue)
-        NearbyConnection.dispatchQueue.asyncAfter(deadline: .now() + 15) { [weak self] in
-            guard let self = self, !self.ended, !self.sentLast else { return }
+        NearbyConnection.dispatchQueue.asyncAfter(deadline: .now() + 15) { [weak self, weak listener] in
+            guard let self = self, !self.ended, let listener = listener, self.listener === listener else { return }
             os_log("NearDrop BLE No Wi-Fi connection, retaining BLE", type: .default)
-            self.cancel()
+            self.fallback()
         }
     }
 
@@ -150,11 +156,26 @@ final class WiFiUpgrade {
     }
 
     func receive(_ event: UpgradeEvent) throws {
-        guard !ended, let owner = owner else { return }
+        // A cancelled listener's callbacks and duplicate failures must not
+        // cancel the new attempt or start another one during the backoff.
+        guard !ended, let owner = owner, let port = offeredPort else { return }
         switch event.eventType {
         case .upgradeFailure:
+            let path = event.upgradePathInfo
+            if path.hasMedium && path.medium != .wifiLan { return }
+            if path.wifiLanSocket.hasWifiPort && path.wifiLanSocket.wifiPort != port { return }
             os_log("NearDrop BLE Phone declined Wi-Fi path", type: .default)
-            if sentLast { failDrain() } else { cancel() }
+            if sentLast || peerLast { failDrain(); return }
+            guard !retryUsed else { fallback(); return }
+            retryUsed = true
+            closeAttempt()
+            os_log("NearDrop BLE Retrying Wi-Fi in 5 seconds", type: .default)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Notification.Name("NearDrop.wifiRetry"), object: nil)
+            }
+            NearbyConnection.dispatchQueue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                self?.begin()
+            }
         case .lastWriteToPriorChannel:
             peerLast = true
             if sentLast { try sendSafe() }
@@ -186,11 +207,25 @@ final class WiFiUpgrade {
         owner?.protocolError()
     }
 
-    func cancel() {
-        ended = true
+    private func fallback() {
+        guard !ended else { return }
+        if sentLast || peerLast { failDrain(); return }
+        cancel()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Notification.Name("NearDrop.wifiFallback"), object: nil)
+        }
+    }
+
+    private func closeAttempt() {
+        offeredPort = nil
         listener?.cancel()
         listener = nil
         candidate?.cancel()
         candidate = nil
+    }
+
+    func cancel() {
+        ended = true
+        closeAttempt()
     }
 }

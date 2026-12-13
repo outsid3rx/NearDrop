@@ -484,7 +484,7 @@ class NearbyConnection{
 struct InternalFileInfo{
 	let meta:FileMetadata
 	let payloadID:Int64
-	let destinationURL:URL
+	var destinationURL:URL
 	var bytesTransferred:Int64=0
 	var fileHandle:FileHandle?
 	var progress:Progress?

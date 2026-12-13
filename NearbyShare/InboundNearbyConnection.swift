@@ -22,6 +22,7 @@ class InboundNearbyConnection: NearbyConnection{
 	private var cipherCommitment:Data?
 	
 	private var textPayloadID:Int64?
+	private var senderProof: SenderProof?
 	private var peerEndpointID = ""
 	private var upgrade: WiFiUpgrade?
 	#if BLE_TRANSFER_TEST
@@ -53,7 +54,16 @@ class InboundNearbyConnection: NearbyConnection{
 		super.init(connection: connection, id: id)
 	}
 	
+	override func disconnect() {
+		upgrade?.cancel()
+		super.disconnect()
+	}
+
 	override func handleConnectionClosure() {
+		guard currentState != .disconnected else { return }
+		if !transferredFiles.isEmpty && lastError == nil && (currentState == .receivingFiles || senderProof != nil) {
+			lastError = NearbyError.inputOutput
+		}
 		upgrade?.cancel()
 		super.handleConnectionClosure()
 		currentState = .disconnected
@@ -129,10 +139,12 @@ class InboundNearbyConnection: NearbyConnection{
 		guard frame.payloadChunk.offset==currentOffset else { throw NearbyError.protocolError("Invalid offset into file \(frame.payloadChunk.offset), expected \(currentOffset)") }
 		guard currentOffset+Int64(frame.payloadChunk.body.count)<=fileInfo.meta.size else { throw NearbyError.protocolError("Transferred file size exceeds previously specified value") }
 		if frame.payloadChunk.body.count>0{
-			fileInfo.fileHandle?.write(frame.payloadChunk.body)
+			try fileInfo.fileHandle?.write(contentsOf: frame.payloadChunk.body)
 			transferredFiles[id]!.bytesTransferred+=Int64(frame.payloadChunk.body.count)
 			fileInfo.progress?.completedUnitCount=transferredFiles[id]!.bytesTransferred
-		}else if (frame.payloadChunk.flags & 1)==1{
+		}
+		if (frame.payloadChunk.flags & 1)==1{
+			guard transferredFiles[id]?.bytesTransferred == fileInfo.meta.size else { throw NearbyError.inputOutput }
 			try fileInfo.fileHandle?.close()
 			transferredFiles[id]!.fileHandle=nil
 			fileInfo.progress?.unpublish()
@@ -152,7 +164,8 @@ class InboundNearbyConnection: NearbyConnection{
 			try sendDisconnectionAndDisconnect()
 			return true
 		}else if let fileInfo=transferredFiles[id]{
-			fileInfo.fileHandle?.write(payload)
+			guard fileInfo.bytesTransferred == 0, payload.count == fileInfo.meta.size else { throw NearbyError.inputOutput }
+			try fileInfo.fileHandle?.write(contentsOf: payload)
 			transferredFiles[id]!.bytesTransferred+=Int64(payload.count)
 			fileInfo.progress?.completedUnitCount=transferredFiles[id]!.bytesTransferred
 			try fileInfo.fileHandle?.close()
@@ -294,6 +307,11 @@ class InboundNearbyConnection: NearbyConnection{
 	
 	private func processPairedKeyEncryptionFrame(_ frame:Sharing_Nearby_Frame) throws{
 		guard frame.hasV1, frame.v1.hasPairedKeyEncryption else { throw NearbyError.requiredFieldMissing("shareNearbyFrame.v1.pairedKeyEncryption") }
+		if let token = authKey?.data() {
+			let frameData = frame.v1.pairedKeyEncryption
+			senderProof = SenderProof(token: token, signedData: frameData.signedData)
+			    ?? SenderProof(token: token, signedData: frameData.optionalSignedData)
+		}
 		var pairedResult=Sharing_Nearby_Frame()
 		pairedResult.version = .v1
 		pairedResult.v1=Sharing_Nearby_V1Frame()
@@ -347,13 +365,18 @@ class InboundNearbyConnection: NearbyConnection{
 		if frame.v1.introduction.fileMetadata.count>0 && frame.v1.introduction.textMetadata.isEmpty{
 			let downloadsDirectory=try destinationDirectory()
 			for file in frame.v1.introduction.fileMetadata{
+				guard !file.name.isEmpty, file.name != ".", file.name != "..",
+				      !file.name.contains("/"), !file.name.contains("\0"),
+				      file.size >= 0, transferredFiles[file.payloadID] == nil else {
+					throw NearbyError.protocolError("Invalid file metadata")
+				}
 				let dest=makeFileDestinationURL(downloadsDirectory.appendingPathComponent(file.name))
 				let info=InternalFileInfo(meta: FileMetadata(name: file.name, size: file.size, mimeType: file.mimeType),
 										  payloadID: file.payloadID,
 										  destinationURL: dest)
 				transferredFiles[file.payloadID]=info
 			}
-			let metadata=TransferMetadata(files: transferredFiles.map({$0.value.meta}), id: id, pinCode: pinCode)
+			let metadata=TransferMetadata(files: transferredFiles.map({$0.value.meta}), id: id, pinCode: pinCode, senderProof: senderProof)
 			DispatchQueue.main.async {
 				self.delegate?.obtainUserConsent(for: metadata, from: self.remoteDeviceInfo!, connection: self)
 			}
@@ -399,11 +422,18 @@ class InboundNearbyConnection: NearbyConnection{
 	private func acceptTransfer(){
 		do{
 			for (id, file) in transferredFiles{
-				FileManager.default.createFile(atPath: file.destinationURL.path, contents: nil)
-				let handle=try FileHandle(forWritingTo: file.destinationURL)
+				// Atomically reserve a new file, even for simultaneous automatic transfers.
+				let dest = makeFileDestinationURL(file.destinationURL)
+				let fd = dest.withUnsafeFileSystemRepresentation { path -> Int32 in
+					guard let path = path else { return -1 }
+					return Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+				}
+				guard fd >= 0 else { throw NearbyError.inputOutput }
+				transferredFiles[id]!.destinationURL = dest
+				let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 				transferredFiles[id]!.fileHandle=handle
 				let progress=Progress()
-				progress.fileURL=file.destinationURL
+				progress.fileURL=dest
 				progress.totalUnitCount=file.meta.size
 				progress.kind = .file
 				progress.isPausable=false
@@ -441,6 +471,8 @@ class InboundNearbyConnection: NearbyConnection{
 	private func deletePartiallyReceivedFiles() throws{
 		for (_, file) in transferredFiles{
 			guard file.created else { continue }
+			try? file.fileHandle?.close()
+			file.progress?.unpublish()
 			try FileManager.default.removeItem(at: file.destinationURL)
 		}
 	}

@@ -26,6 +26,7 @@
 		BBCE012229E0BF5100A442D3 /* BLEReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D3 /* BLEReceiver.swift */; };
 		BBCE012229E0BF5100A442D2 /* BLEPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D2 /* BLEPipe.swift */; };
 		BBCE012229E0BF5100A442D1 /* BLEWeave.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D1 /* BLEWeave.swift */; };
+		DA10800429E0BF5100A442D1 /* TrustedSenders.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA10800329E0BF5100A442D1 /* TrustedSenders.swift */; };
 		BBCE012229E0BF5100A442D0 /* BLEAdvertisement.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCE011129E0BF5100A442D0 /* BLEAdvertisement.swift */; };
 		69DA9A1429E0BF5200A442DA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 69DA9A1329E0BF5200A442DA /* Assets.xcassets */; };
 		69DCF48A2AB70E8C00CBE2CC /* wire_format.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A2929E18CB500A442DA /* wire_format.pb.swift */; };
@@ -36,6 +37,7 @@
 		69DCF48F2AB70E8C00CBE2CC /* securemessage.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A2D29E18CB500A442DA /* securemessage.pb.swift */; };
 		69DCF4902AB70E9700CBE2CC /* InboundNearbyConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A2229E17F0400A442DA /* InboundNearbyConnection.swift */; };
 		BCDCF4902AB70E9700CBE2CC /* WiFiUpgrade.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCDA9A2229E17F0400A442DA /* WiFiUpgrade.swift */; };
+		DA1080022AB70E9700CBE2CC /* SenderProof.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA10800129E17F0400A442DA /* SenderProof.swift */; };
 		69DCF4912AB70E9700CBE2CC /* NearbyConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 698DFAE529E2F91A0064F247 /* NearbyConnection.swift */; };
 		69DCF4922AB70E9700CBE2CC /* NearbyConnectionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A1E29E0C0B300A442DA /* NearbyConnectionManager.swift */; };
 		69DCF4932AB70E9700CBE2CC /* Data+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA9A2029E0CC4E00A442DA /* Data+Extensions.swift */; };
@@ -146,6 +148,7 @@
 		BBCE011129E0BF5100A442D3 /* BLEReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEReceiver.swift; sourceTree = "<group>"; };
 		BBCE011129E0BF5100A442D2 /* BLEPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEPipe.swift; sourceTree = "<group>"; };
 		BBCE011129E0BF5100A442D1 /* BLEWeave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEWeave.swift; sourceTree = "<group>"; };
+		DA10800329E0BF5100A442D1 /* TrustedSenders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedSenders.swift; sourceTree = "<group>"; };
 		BBCE011129E0BF5100A442D0 /* BLEAdvertisement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEAdvertisement.swift; sourceTree = "<group>"; };
 		69DA9A1329E0BF5200A442DA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		69DA9A1829E0BF5200A442DA /* NearDrop.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NearDrop.entitlements; sourceTree = "<group>"; };
@@ -153,6 +156,7 @@
 		69DA9A2029E0CC4E00A442DA /* Data+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Data+Extensions.swift"; sourceTree = "<group>"; };
 		69DA9A2229E17F0400A442DA /* InboundNearbyConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboundNearbyConnection.swift; sourceTree = "<group>"; };
 		BCDA9A2229E17F0400A442DA /* WiFiUpgrade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiUpgrade.swift; sourceTree = "<group>"; };
+		DA10800129E17F0400A442DA /* SenderProof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SenderProof.swift; sourceTree = "<group>"; };
 		69DA9A2829E18CB500A442DA /* ukey.pb.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ukey.pb.swift; sourceTree = "<group>"; };
 		69DA9A2929E18CB500A442DA /* wire_format.pb.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = wire_format.pb.swift; sourceTree = "<group>"; };
 		69DA9A2A29E18CB500A442DA /* device_to_device_messages.pb.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = device_to_device_messages.pb.swift; sourceTree = "<group>"; };
@@ -246,6 +250,7 @@
 				BBCE011129E0BF5100A442D3 /* BLEReceiver.swift */,
 				BBCE011129E0BF5100A442D2 /* BLEPipe.swift */,
 				BBCE011129E0BF5100A442D1 /* BLEWeave.swift */,
+				DA10800329E0BF5100A442D1 /* TrustedSenders.swift */,
 				BBCE011129E0BF5100A442D0 /* BLEAdvertisement.swift */,
 				69DA9A1329E0BF5200A442DA /* Assets.xcassets */,
 				697DDF122E44AAFB00B4749C /* Localizable.xcstrings */,
@@ -279,6 +284,7 @@
 				69DA9A1E29E0C0B300A442DA /* NearbyConnectionManager.swift */,
 				69DA9A2229E17F0400A442DA /* InboundNearbyConnection.swift */,
 				BCDA9A2229E17F0400A442DA /* WiFiUpgrade.swift */,
+				DA10800129E17F0400A442DA /* SenderProof.swift */,
 				691F53BD2ABF03820089FD92 /* OutboundNearbyConnection.swift */,
 				698DFAE529E2F91A0064F247 /* NearbyConnection.swift */,
 				69DA9A2029E0CC4E00A442DA /* Data+Extensions.swift */,
@@ -472,6 +478,7 @@
 				BBCE012229E0BF5100A442D3 /* BLEReceiver.swift in Sources */,
 				BBCE012229E0BF5100A442D2 /* BLEPipe.swift in Sources */,
 				BBCE012229E0BF5100A442D1 /* BLEWeave.swift in Sources */,
+				DA10800429E0BF5100A442D1 /* TrustedSenders.swift in Sources */,
 				BBCE012229E0BF5100A442D0 /* BLEAdvertisement.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -490,6 +497,7 @@
 				69DCF48C2AB70E8C00CBE2CC /* device_to_device_messages.pb.swift in Sources */,
 				69DCF4902AB70E9700CBE2CC /* InboundNearbyConnection.swift in Sources */,
 				BCDCF4902AB70E9700CBE2CC /* WiFiUpgrade.swift in Sources */,
+				DA1080022AB70E9700CBE2CC /* SenderProof.swift in Sources */,
 				69DCF48B2AB70E8C00CBE2CC /* ukey.pb.swift in Sources */,
 				69DCF48A2AB70E8C00CBE2CC /* wire_format.pb.swift in Sources */,
 				697DDEEC2E43986400B4749C /* SymmetricKey+Extensions.swift in Sources */,
